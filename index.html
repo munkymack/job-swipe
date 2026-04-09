@@ -1,0 +1,1257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stack — Job Triage</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:wght@400;500&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0f0f11;
+    --surface: #18181c;
+    --surface2: #222228;
+    --border: #2e2e38;
+    --text: #f0efe8;
+    --text-muted: #7a7a8a;
+    --text-dim: #4a4a5a;
+    --accent: #c8f55a;
+    --accent-dim: #8aaa30;
+    --reject: #ff4d6d;
+    --reject-dim: #8a1a2e;
+    --score-high: #c8f55a;
+    --score-mid: #f5c842;
+    --score-low: #ff8c42;
+    --platform-ashby: #7c6af5;
+    --platform-greenhouse: #2dba6e;
+    --platform-lever: #f5914a;
+    --platform-linkedin: #3b9dd8;
+    --swipe-hint-size: 80px;
+    --card-w: min(420px, 92vw);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-weight: 300;
+    overflow: hidden;
+  }
+
+  /* ── Layout ── */
+  #app {
+    display: grid;
+    grid-template-columns: 1fr 320px;
+    grid-template-rows: 56px 1fr;
+    height: 100vh;
+    gap: 0;
+  }
+
+  /* ── Header ── */
+  header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    z-index: 10;
+  }
+
+  .logo {
+    font-family: 'DM Serif Display', serif;
+    font-size: 22px;
+    letter-spacing: -0.5px;
+    color: var(--text);
+  }
+
+  .logo em { color: var(--accent); font-style: normal; }
+
+  .header-meta {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+
+  .header-meta span { display: flex; align-items: center; gap: 6px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+  /* ── Swipe Arena ── */
+  #arena {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  /* Subtle grid background */
+  #arena::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--border) 1px, transparent 1px),
+      linear-gradient(90deg, var(--border) 1px, transparent 1px);
+    background-size: 40px 40px;
+    opacity: 0.3;
+    pointer-events: none;
+  }
+
+  /* Swipe hint overlays */
+  .swipe-hint {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    opacity: 0;
+    transition: opacity 0.15s;
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  .swipe-hint.left { left: 32px; }
+  .swipe-hint.right { right: 32px; }
+
+  .swipe-hint-icon {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    font-weight: 500;
+  }
+
+  .swipe-hint.left .swipe-hint-icon { background: var(--reject-dim); color: var(--reject); border: 2px solid var(--reject); }
+  .swipe-hint.right .swipe-hint-icon { background: #2a3a0f; color: var(--accent); border: 2px solid var(--accent); }
+
+  .swipe-hint-label {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+
+  .swipe-hint.left .swipe-hint-label { color: var(--reject); }
+  .swipe-hint.right .swipe-hint-label { color: var(--accent); }
+
+  /* ── Card Stack ── */
+  #card-stack {
+    position: relative;
+    width: var(--card-w);
+    height: min(580px, 82vh);
+  }
+
+  /* ── Job Card ── */
+  .job-card {
+    position: absolute;
+    inset: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 28px 26px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    cursor: grab;
+    user-select: none;
+    transform-origin: center bottom;
+    transition: box-shadow 0.2s;
+    will-change: transform;
+    overflow: hidden;
+  }
+
+  .job-card:active { cursor: grabbing; }
+
+  .job-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    border-radius: 20px 20px 0 0;
+  }
+
+  .job-card[data-platform="ashby"]::before { background: var(--platform-ashby); }
+  .job-card[data-platform="greenhouse"]::before { background: var(--platform-greenhouse); }
+  .job-card[data-platform="lever"]::before { background: var(--platform-lever); }
+  .job-card[data-platform="linkedin"]::before { background: var(--platform-linkedin); }
+
+  /* Stack depth illusion */
+  .job-card:nth-child(2) {
+    transform: translateY(8px) scale(0.97);
+    pointer-events: none;
+    filter: brightness(0.7);
+  }
+
+  .job-card:nth-child(3) {
+    transform: translateY(16px) scale(0.94);
+    pointer-events: none;
+    filter: brightness(0.5);
+  }
+
+  .job-card:nth-child(n+4) { display: none; }
+
+  /* Card dragging state */
+  .job-card.dragging {
+    transition: none;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.5);
+    z-index: 100;
+  }
+
+  /* Swipe stamp overlays */
+  .stamp {
+    position: absolute;
+    top: 28px;
+    font-family: 'DM Serif Display', serif;
+    font-size: 36px;
+    padding: 6px 16px;
+    border-radius: 8px;
+    border-width: 3px;
+    border-style: solid;
+    transform: rotate(-12deg);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 10;
+    transition: opacity 0.1s;
+  }
+
+  .stamp.pass { right: 24px; color: var(--accent); border-color: var(--accent); transform: rotate(12deg); }
+  .stamp.nope { left: 24px; color: var(--reject); border-color: var(--reject); transform: rotate(-12deg); }
+
+  /* ── Card Content ── */
+  .card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .card-company {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .platform-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 9px;
+    padding: 2px 7px;
+    border-radius: 20px;
+    font-weight: 500;
+    letter-spacing: 0.5px;
+  }
+
+  .platform-badge[data-p="ashby"] { background: rgba(124,106,245,0.15); color: var(--platform-ashby); }
+  .platform-badge[data-p="greenhouse"] { background: rgba(45,186,110,0.15); color: var(--platform-greenhouse); }
+  .platform-badge[data-p="lever"] { background: rgba(245,145,74,0.15); color: var(--platform-lever); }
+  .platform-badge[data-p="linkedin"] { background: rgba(59,157,216,0.15); color: var(--platform-linkedin); }
+
+  .card-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: 22px;
+    line-height: 1.2;
+    letter-spacing: -0.3px;
+    color: var(--text);
+  }
+
+  /* Score ring */
+  .score-ring {
+    flex-shrink: 0;
+    position: relative;
+    width: 58px;
+    height: 58px;
+  }
+
+  .score-ring svg { transform: rotate(-90deg); }
+
+  .score-ring circle {
+    fill: none;
+    stroke-width: 3.5;
+    stroke-linecap: round;
+  }
+
+  .score-ring .track { stroke: var(--border); }
+  .score-ring .fill { transition: stroke-dashoffset 0.6s ease; }
+
+  .score-number {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'DM Mono', monospace;
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  .card-meta {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .meta-pill {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    background: var(--surface2);
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .meta-pill svg { opacity: 0.6; }
+
+  .card-summary {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--text-muted);
+    flex: 1;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+  }
+
+  .card-skills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .skill-tag {
+    font-size: 10px;
+    font-family: 'DM Mono', monospace;
+    padding: 3px 9px;
+    border-radius: 4px;
+    background: var(--surface2);
+    color: var(--text-dim);
+    border: 1px solid var(--border);
+  }
+
+  .card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  .card-posted {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+
+  .card-link {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    color: var(--accent-dim);
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    transition: color 0.15s;
+  }
+
+  .card-link:hover { color: var(--accent); }
+
+  /* ── Action Buttons ── */
+  .action-buttons {
+    position: absolute;
+    bottom: -68px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+
+  .btn-action {
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    border: 2px solid;
+    background: var(--bg);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    transition: transform 0.15s, background 0.15s;
+    outline: none;
+  }
+
+  .btn-action:hover { transform: scale(1.1); }
+  .btn-action:active { transform: scale(0.95); }
+
+  .btn-reject { border-color: var(--reject); color: var(--reject); }
+  .btn-reject:hover { background: rgba(255,77,109,0.1); }
+
+  .btn-pass { border-color: var(--accent); color: var(--accent); width: 64px; height: 64px; font-size: 24px; }
+  .btn-pass:hover { background: rgba(200,245,90,0.1); }
+
+  /* ── Empty State ── */
+  #empty-state {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    text-align: center;
+    padding: 40px;
+  }
+
+  #empty-state.visible { display: flex; }
+
+  .empty-icon {
+    font-size: 48px;
+    opacity: 0.4;
+  }
+
+  .empty-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: 24px;
+    color: var(--text-muted);
+  }
+
+  .empty-sub {
+    font-size: 13px;
+    color: var(--text-dim);
+    max-width: 260px;
+    line-height: 1.6;
+  }
+
+  /* ── Sidebar ── */
+  #sidebar {
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .sidebar-header {
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .sidebar-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .shortlist-count {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    background: var(--accent);
+    color: var(--bg);
+    padding: 1px 7px;
+    border-radius: 20px;
+    font-weight: 500;
+  }
+
+  .sidebar-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    flex: 1;
+    padding: 40px 20px;
+    text-align: center;
+  }
+
+  .sidebar-empty-icon { font-size: 32px; opacity: 0.3; }
+  .sidebar-empty-text { font-size: 12px; color: var(--text-dim); line-height: 1.6; }
+
+  #shortlist-items {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .shortlist-item {
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.15s;
+    position: relative;
+  }
+
+  .shortlist-item:hover { background: var(--surface2); }
+  .shortlist-item:last-child { border-bottom: none; }
+
+  .sl-company {
+    font-family: 'DM Mono', monospace;
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-dim);
+    margin-bottom: 3px;
+  }
+
+  .sl-title {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text);
+    line-height: 1.3;
+    margin-bottom: 6px;
+  }
+
+  .sl-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .sl-score {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-weight: 500;
+  }
+
+  .sl-location {
+    font-size: 10px;
+    color: var(--text-dim);
+    font-family: 'DM Mono', monospace;
+  }
+
+  .sl-link {
+    position: absolute;
+    right: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 14px;
+    opacity: 0;
+    color: var(--accent-dim);
+    text-decoration: none;
+    transition: opacity 0.15s;
+  }
+
+  .shortlist-item:hover .sl-link { opacity: 1; }
+
+  /* ── Detail Panel ── */
+  #detail-panel {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(0,0,0,0.75);
+    backdrop-filter: blur(4px);
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  #detail-panel.open { display: flex; }
+
+  .detail-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    width: min(500px, 95vw);
+    max-height: 85vh;
+    overflow-y: auto;
+    padding: 32px 28px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+    position: relative;
+  }
+
+  .detail-close {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    width: 32px;
+    height: 32px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 16px;
+    transition: color 0.15s;
+  }
+
+  .detail-close:hover { color: var(--text); }
+
+  .detail-company {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+
+  .detail-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: 26px;
+    margin-bottom: 20px;
+    line-height: 1.2;
+  }
+
+  .detail-section {
+    margin-bottom: 18px;
+  }
+
+  .detail-label {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-dim);
+    margin-bottom: 6px;
+  }
+
+  .detail-text {
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--text-muted);
+  }
+
+  .detail-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+  }
+
+  .btn-detail {
+    flex: 1;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 1px solid;
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    cursor: pointer;
+    text-decoration: none;
+    text-align: center;
+    transition: background 0.15s;
+  }
+
+  .btn-detail-primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 500; }
+  .btn-detail-primary:hover { background: var(--accent-dim); }
+  .btn-detail-secondary { background: transparent; color: var(--text-muted); border-color: var(--border); }
+  .btn-detail-secondary:hover { background: var(--surface2); color: var(--text); }
+
+  /* ── Mobile Sidebar Toggle ── */
+  #sidebar-toggle {
+    display: none;
+    position: fixed;
+    bottom: 24px;
+    right: 20px;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-size: 18px;
+    cursor: pointer;
+    z-index: 50;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+  }
+
+  /* ── Mobile Sidebar Drawer ── */
+  #sidebar-drawer {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+  }
+
+  #sidebar-drawer.open { display: block; }
+
+  .drawer-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    backdrop-filter: blur(2px);
+  }
+
+  .drawer-panel {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(320px, 90vw);
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    transform: translateX(100%);
+    transition: transform 0.3s ease;
+  }
+
+  #sidebar-drawer.open .drawer-panel { transform: translateX(0); }
+
+  /* ── Responsive ── */
+  @media (max-width: 720px) {
+    #app {
+      grid-template-columns: 1fr;
+      grid-template-rows: 56px 1fr;
+    }
+
+    #sidebar { display: none; }
+    #sidebar-toggle { display: flex; }
+
+    .header-meta { display: none; }
+
+    .action-buttons { bottom: -72px; }
+  }
+
+  /* ── Animations ── */
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(20px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @keyframes flyLeft {
+    to { transform: translateX(-150%) rotate(-30deg); opacity: 0; }
+  }
+
+  @keyframes flyRight {
+    to { transform: translateX(150%) rotate(30deg); opacity: 0; }
+  }
+
+  .fly-left { animation: flyLeft 0.35s ease forwards; }
+  .fly-right { animation: flyRight 0.35s ease forwards; }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(20px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  .shortlist-item { animation: slideIn 0.2s ease; }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <header>
+    <div class="logo">Stack<em>.</em></div>
+    <div class="header-meta">
+      <span><div class="dot"></div><span id="remaining-count">—</span> to review</span>
+      <span id="last-updated">—</span>
+    </div>
+  </header>
+
+  <!-- Main Swipe Arena -->
+  <main id="arena">
+    <div class="swipe-hint left" id="hint-left">
+      <div class="swipe-hint-icon">✕</div>
+      <div class="swipe-hint-label">Pass</div>
+    </div>
+    <div class="swipe-hint right" id="hint-right">
+      <div class="swipe-hint-icon">✓</div>
+      <div class="swipe-hint-label">Save</div>
+    </div>
+
+    <div id="card-stack">
+      <!-- Cards injected here -->
+    </div>
+
+    <div id="empty-state">
+      <div class="empty-icon">✦</div>
+      <div class="empty-title">All caught up</div>
+      <div class="empty-sub">No more jobs to review. Check back after the next search run.</div>
+    </div>
+
+    <!-- Action buttons anchored below card stack -->
+    <div class="action-buttons" id="action-buttons">
+      <button class="btn-action btn-reject" id="btn-reject" title="Pass (←)">✕</button>
+      <button class="btn-action btn-pass" id="btn-pass" title="Save (→)">✓</button>
+    </div>
+  </main>
+
+  <!-- Desktop Sidebar -->
+  <aside id="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-title">
+        Shortlist
+        <span class="shortlist-count" id="shortlist-count">0</span>
+      </div>
+    </div>
+    <div id="shortlist-empty" class="sidebar-empty">
+      <div class="sidebar-empty-icon">→</div>
+      <div class="sidebar-empty-text">Swipe right on jobs you want to apply to. They'll appear here.</div>
+    </div>
+    <div id="shortlist-items"></div>
+  </aside>
+</div>
+
+<!-- Mobile Sidebar Toggle -->
+<button id="sidebar-toggle" title="Shortlist">☰</button>
+
+<!-- Mobile Sidebar Drawer -->
+<div id="sidebar-drawer">
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <div class="drawer-panel">
+    <div class="sidebar-header">
+      <div class="sidebar-title">
+        Shortlist
+        <span class="shortlist-count" id="shortlist-count-mobile">0</span>
+      </div>
+      <button class="detail-close" id="drawer-close">✕</button>
+    </div>
+    <div id="shortlist-items-mobile"></div>
+  </div>
+</div>
+
+<!-- Detail Panel -->
+<div id="detail-panel">
+  <div class="detail-card" id="detail-card">
+    <button class="detail-close" id="detail-close">✕</button>
+    <div id="detail-content"></div>
+  </div>
+</div>
+
+<script>
+  // ── State ──────────────────────────────────────────────────────────────────
+  let jobs = [];
+  let currentIndex = 0;
+  let shortlist = JSON.parse(localStorage.getItem('job_shortlist') || '[]');
+  let seenIds = new Set(JSON.parse(localStorage.getItem('job_seen') || '[]'));
+
+  // ── Score helpers ──────────────────────────────────────────────────────────
+  function scoreColor(s) {
+    if (s >= 90) return 'var(--score-high)';
+    if (s >= 80) return 'var(--score-mid)';
+    return 'var(--score-low)';
+  }
+
+  function scoreRingSVG(score) {
+    const r = 24, circ = 2 * Math.PI * r;
+    const offset = circ - (score / 100) * circ;
+    const color = scoreColor(score);
+    return `<svg width="58" height="58" viewBox="0 0 58 58">
+      <circle class="track" cx="29" cy="29" r="${r}" stroke="var(--border)" />
+      <circle class="fill" cx="29" cy="29" r="${r}"
+        stroke="${color}" stroke-dasharray="${circ}" stroke-dashoffset="${offset}"
+        stroke-linecap="round" />
+    </svg>
+    <div class="score-number" style="color:${color}">${score}</div>`;
+  }
+
+  function jobId(job) {
+    return `${job.company}__${job.position}`.replace(/\s+/g, '_').toLowerCase();
+  }
+
+  // ── Card builder ───────────────────────────────────────────────────────────
+  function buildCard(job, zIndex) {
+    const card = document.createElement('div');
+    card.className = 'job-card';
+    card.dataset.platform = job.platform;
+    card.style.zIndex = zIndex;
+
+    const skills = (job.required_skills || '').split(',').slice(0, 5)
+      .map(s => `<span class="skill-tag">${s.trim()}</span>`).join('');
+
+    const salary = job.salary_info && job.salary_info !== 'Not specified'
+      ? `<span class="meta-pill">
+          <svg width="10" height="10" viewBox="0 0 10 10"><text y="9" font-size="9">$</text></svg>
+          ${job.salary_info}
+        </span>` : '';
+
+    const easyApply = job.has_easy_apply
+      ? `<span class="meta-pill" style="color:var(--accent-dim)">⚡ Easy Apply</span>` : '';
+
+    card.innerHTML = `
+      <div class="stamp pass">SAVE</div>
+      <div class="stamp nope">PASS</div>
+
+      <div class="card-top">
+        <div>
+          <div class="card-company">
+            ${job.company}
+            <span class="platform-badge" data-p="${job.platform}">${job.platform}</span>
+          </div>
+          <div class="card-title">${job.position}</div>
+        </div>
+        <div class="score-ring">${scoreRingSVG(job.match_score)}</div>
+      </div>
+
+      <div class="card-meta">
+        <span class="meta-pill">
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="5" cy="4" r="2"/><path d="M5 10c-2-2-4-4-4-6a4 4 0 018 0c0 2-2 4-4 6z" stroke-width="1"/>
+          </svg>
+          ${job.location}
+        </span>
+        ${salary}
+        ${easyApply}
+      </div>
+
+      <div class="card-summary">${job.summary}</div>
+
+      <div class="card-skills">${skills}</div>
+
+      <div class="card-footer">
+        <span class="card-posted">${job.posted_date || ''}</span>
+        <a class="card-link" href="${job.link}" target="_blank" rel="noopener">
+          View posting ↗
+        </a>
+      </div>
+    `;
+
+    return card;
+  }
+
+  // ── Render stack ───────────────────────────────────────────────────────────
+  function renderStack() {
+    const stack = document.getElementById('card-stack');
+    const empty = document.getElementById('empty-state');
+    const buttons = document.getElementById('action-buttons');
+    stack.innerHTML = '';
+
+    const remaining = jobs.slice(currentIndex);
+    document.getElementById('remaining-count').textContent = remaining.length;
+
+    if (remaining.length === 0) {
+      empty.classList.add('visible');
+      buttons.style.opacity = '0';
+      buttons.style.pointerEvents = 'none';
+      return;
+    }
+
+    empty.classList.remove('visible');
+    buttons.style.opacity = '1';
+    buttons.style.pointerEvents = '';
+
+    // Render top 3 cards (stack illusion)
+    const visible = remaining.slice(0, 3);
+    visible.reverse().forEach((job, i) => {
+      const zIndex = i + 1;
+      const card = buildCard(job, zIndex);
+      stack.appendChild(card);
+    });
+
+    // Attach drag to top card (last child = highest z-index)
+    attachDrag(stack.lastChild, jobs[currentIndex]);
+  }
+
+  // ── Drag / Swipe ──────────────────────────────────────────────────────────
+  function attachDrag(card, job) {
+    if (!card) return;
+
+    let startX, startY, curX = 0, isDragging = false;
+    const threshold = 100;
+
+    function onStart(x, y) {
+      startX = x; startY = y; isDragging = true;
+      card.classList.add('dragging');
+    }
+
+    function onMove(x, y) {
+      if (!isDragging) return;
+      curX = x - startX;
+      const curY = y - startY;
+      const rotate = curX * 0.08;
+      card.style.transform = `translate(${curX}px, ${curY * 0.4}px) rotate(${rotate}deg)`;
+
+      const ratio = Math.min(Math.abs(curX) / threshold, 1);
+      const passStamp = card.querySelector('.stamp.pass');
+      const nopeStamp = card.querySelector('.stamp.nope');
+
+      if (curX > 0) {
+        passStamp.style.opacity = ratio;
+        nopeStamp.style.opacity = 0;
+        document.getElementById('hint-right').style.opacity = ratio * 0.8;
+        document.getElementById('hint-left').style.opacity = 0;
+      } else {
+        nopeStamp.style.opacity = ratio;
+        passStamp.style.opacity = 0;
+        document.getElementById('hint-left').style.opacity = ratio * 0.8;
+        document.getElementById('hint-right').style.opacity = 0;
+      }
+    }
+
+    function onEnd() {
+      if (!isDragging) return;
+      isDragging = false;
+      card.classList.remove('dragging');
+      document.getElementById('hint-left').style.opacity = 0;
+      document.getElementById('hint-right').style.opacity = 0;
+
+      if (curX > threshold) {
+        swipeRight(card, job);
+      } else if (curX < -threshold) {
+        swipeLeft(card);
+      } else {
+        card.style.transition = 'transform 0.3s ease';
+        card.style.transform = '';
+        setTimeout(() => card.style.transition = '', 300);
+      }
+      curX = 0;
+    }
+
+    // Mouse
+    card.addEventListener('mousedown', e => { e.preventDefault(); onStart(e.clientX, e.clientY); });
+    window.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
+    window.addEventListener('mouseup', onEnd);
+
+    // Touch
+    card.addEventListener('touchstart', e => { const t = e.touches[0]; onStart(t.clientX, t.clientY); }, { passive: true });
+    card.addEventListener('touchmove', e => { const t = e.touches[0]; onMove(t.clientX, t.clientY); }, { passive: true });
+    card.addEventListener('touchend', onEnd);
+  }
+
+  // ── Swipe actions ─────────────────────────────────────────────────────────
+  function swipeLeft(card) {
+    card.classList.add('fly-left');
+    card.addEventListener('animationend', () => {
+      currentIndex++;
+      markSeen(jobs[currentIndex - 1]);
+      renderStack();
+    }, { once: true });
+  }
+
+  function swipeRight(card, job) {
+    card.classList.add('fly-right');
+    card.addEventListener('animationend', () => {
+      currentIndex++;
+      markSeen(job);
+      addToShortlist(job);
+      renderStack();
+    }, { once: true });
+  }
+
+  function markSeen(job) {
+    if (!job) return;
+    seenIds.add(jobId(job));
+    localStorage.setItem('job_seen', JSON.stringify([...seenIds]));
+  }
+
+  // ── Shortlist ─────────────────────────────────────────────────────────────
+  function addToShortlist(job) {
+    const id = jobId(job);
+    if (shortlist.find(j => jobId(j) === id)) return;
+    shortlist.unshift(job);
+    localStorage.setItem('job_shortlist', JSON.stringify(shortlist));
+    renderShortlist();
+  }
+
+  function renderShortlist() {
+    const count = shortlist.length;
+    document.getElementById('shortlist-count').textContent = count;
+    document.getElementById('shortlist-count-mobile').textContent = count;
+
+    const emptyEl = document.getElementById('shortlist-empty');
+    if (emptyEl) emptyEl.style.display = count > 0 ? 'none' : '';
+
+    ['shortlist-items', 'shortlist-items-mobile'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.innerHTML = '';
+      shortlist.forEach(job => el.appendChild(buildShortlistItem(job)));
+    });
+  }
+
+  function buildShortlistItem(job) {
+    const item = document.createElement('div');
+    item.className = 'shortlist-item';
+    const color = scoreColor(job.match_score);
+
+    item.innerHTML = `
+      <div class="sl-company">${job.company}</div>
+      <div class="sl-title">${job.position}</div>
+      <div class="sl-meta">
+        <span class="sl-score" style="background:${color}22;color:${color}">${job.match_score}</span>
+        <span class="sl-location">${job.location}</span>
+      </div>
+      <a class="sl-link" href="${job.link}" target="_blank" rel="noopener" title="Open posting">↗</a>
+    `;
+
+    item.addEventListener('click', (e) => {
+      if (e.target.closest('.sl-link')) return;
+      openDetail(job);
+    });
+
+    return item;
+  }
+
+  // ── Detail panel ──────────────────────────────────────────────────────────
+  function openDetail(job) {
+    const panel = document.getElementById('detail-panel');
+    const content = document.getElementById('detail-content');
+    const color = scoreColor(job.match_score);
+
+    content.innerHTML = `
+      <div class="detail-company">${job.company} · <span style="color:${color}">${job.match_score} match</span></div>
+      <div class="detail-title">${job.position}</div>
+
+      <div class="detail-section">
+        <div class="detail-label">Summary</div>
+        <div class="detail-text">${job.summary}</div>
+      </div>
+
+      ${job.salary_info && job.salary_info !== 'Not specified' ? `
+      <div class="detail-section">
+        <div class="detail-label">Salary</div>
+        <div class="detail-text">${job.salary_info}</div>
+      </div>` : ''}
+
+      <div class="detail-section">
+        <div class="detail-label">Location</div>
+        <div class="detail-text">${job.location} · ${job.priority}</div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Why you match</div>
+        <div class="detail-text">${job.evidence}</div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Required Skills</div>
+        <div class="detail-text">${job.required_skills}</div>
+      </div>
+
+      ${job.missing_skills ? `
+      <div class="detail-section">
+        <div class="detail-label">Gaps</div>
+        <div class="detail-text" style="color:var(--score-low)">${job.missing_skills}</div>
+      </div>` : ''}
+
+      ${job.red_flags ? `
+      <div class="detail-section">
+        <div class="detail-label">Red flags</div>
+        <div class="detail-text" style="color:var(--reject)">${job.red_flags}</div>
+      </div>` : ''}
+
+      <div class="detail-actions">
+        <a class="btn-detail btn-detail-primary" href="${job.link}" target="_blank" rel="noopener">View posting ↗</a>
+        <button class="btn-detail btn-detail-secondary" onclick="document.getElementById('detail-panel').classList.remove('open')">Close</button>
+      </div>
+    `;
+
+    panel.classList.add('open');
+  }
+
+  document.getElementById('detail-close').addEventListener('click', () => {
+    document.getElementById('detail-panel').classList.remove('open');
+  });
+
+  document.getElementById('detail-panel').addEventListener('click', (e) => {
+    if (e.target === document.getElementById('detail-panel')) {
+      document.getElementById('detail-panel').classList.remove('open');
+    }
+  });
+
+  // ── Keyboard shortcuts ─────────────────────────────────────────────────────
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    const stack = document.getElementById('card-stack');
+    const topCard = stack.lastChild;
+    if (!topCard || currentIndex >= jobs.length) return;
+
+    if (e.key === 'ArrowLeft') {
+      swipeLeft(topCard);
+    } else if (e.key === 'ArrowRight') {
+      swipeRight(topCard, jobs[currentIndex]);
+    } else if (e.key === 'Escape') {
+      document.getElementById('detail-panel').classList.remove('open');
+    }
+  });
+
+  // ── Button controls ────────────────────────────────────────────────────────
+  document.getElementById('btn-reject').addEventListener('click', () => {
+    const stack = document.getElementById('card-stack');
+    const topCard = stack.lastChild;
+    if (topCard && currentIndex < jobs.length) swipeLeft(topCard);
+  });
+
+  document.getElementById('btn-pass').addEventListener('click', () => {
+    const stack = document.getElementById('card-stack');
+    const topCard = stack.lastChild;
+    if (topCard && currentIndex < jobs.length) swipeRight(topCard, jobs[currentIndex]);
+  });
+
+  // ── Mobile drawer ──────────────────────────────────────────────────────────
+  document.getElementById('sidebar-toggle').addEventListener('click', () => {
+    document.getElementById('sidebar-drawer').classList.add('open');
+  });
+
+  document.getElementById('drawer-backdrop').addEventListener('click', () => {
+    document.getElementById('sidebar-drawer').classList.remove('open');
+  });
+
+  document.getElementById('drawer-close').addEventListener('click', () => {
+    document.getElementById('sidebar-drawer').classList.remove('open');
+  });
+
+  // ── Load jobs ──────────────────────────────────────────────────────────────
+  async function loadJobs() {
+    try {
+      const res = await fetch('./jobs.json?t=' + Date.now());
+      const data = await res.json();
+
+      // Filter out already-seen jobs
+      jobs = data.filter(j => !seenIds.has(jobId(j)));
+
+      // Update last updated display
+      if (data.length > 0 && data[0].processed_at) {
+        document.getElementById('last-updated').textContent = 'Updated ' + data[0].processed_at;
+      }
+
+      renderStack();
+      renderShortlist();
+    } catch (err) {
+      console.error('Failed to load jobs.json:', err);
+      document.getElementById('empty-state').innerHTML = `
+        <div class="empty-icon">⚠</div>
+        <div class="empty-title">Couldn't load jobs</div>
+        <div class="empty-sub">Make sure jobs.json exists and the n8n export workflow has run.</div>
+      `;
+      document.getElementById('empty-state').classList.add('visible');
+    }
+  }
+
+  loadJobs();
+</script>
+</body>
+</html>
